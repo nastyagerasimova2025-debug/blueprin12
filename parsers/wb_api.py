@@ -1,11 +1,16 @@
-"""Запросы к открытому API Wildberries: карточки товаров и остатки."""
+"""Запросы к открытому API Wildberries: карточки товаров и остатки.
+
+С 2026 г. WB защищает свой API antibot challenge'ом и proof-of-work, поэтому
+прямые запросы `requests`-ом не работают. Используем общий headless Chromium
+(см. `parsers._browser`) — он один раз решает challenge и далее переиспользует
+антибот-cookies для всех `context.request.get(...)` вызовов.
+"""
 from __future__ import annotations
 
-import asyncio
 import logging
 from typing import Any, Iterable, Optional
 
-import requests
+from ._browser import WBBrowserError, wb_browser
 
 logger = logging.getLogger(__name__)
 
@@ -13,18 +18,6 @@ CARD_URL = (
     "https://card.wb.ru/cards/v1/detail"
     "?appType=1&curr=rub&dest=-1257786&spp=30&nm={articles}"
 )
-
-HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/121.0.0.0 Safari/537.36"
-    ),
-    "Accept": "*/*",
-    "Accept-Language": "ru-RU,ru;q=0.9",
-}
-
-REQUEST_TIMEOUT = 10
 
 
 class WBApiError(RuntimeError):
@@ -55,6 +48,18 @@ def _extract_product(item: dict[str, Any]) -> dict[str, Any]:
     raw_price_sale = item.get("salePriceU") or item.get("priceU")
     sale_percent = item.get("sale") or 0
 
+    # Новый формат WB иногда кладёт цены в sizes[0].price.
+    if raw_price is None:
+        sizes = item.get("sizes") or ()
+        if sizes:
+            price_obj = sizes[0].get("price") or {}
+            raw_price = price_obj.get("basic") or price_obj.get("product")
+            raw_price_sale = (
+                price_obj.get("product")
+                or price_obj.get("total")
+                or raw_price
+            )
+
     price = _kopecks_to_rub(raw_price)
     price_sale = _kopecks_to_rub(raw_price_sale)
 
@@ -79,31 +84,22 @@ def _extract_product(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _fetch_sync(articles: Iterable[str]) -> list[dict[str, Any]]:
+async def fetch_products(articles: Iterable[str]) -> list[dict[str, Any]]:
+    """Возвращает список товаров (плоский dict) по их артикулам."""
     ids = ";".join(str(a) for a in articles)
     if not ids:
         return []
     url = CARD_URL.format(articles=ids)
     try:
-        resp = requests.get(url, headers=HEADERS, timeout=REQUEST_TIMEOUT)
-    except requests.RequestException as exc:
-        raise WBApiError(f"WB API request failed: {exc}") from exc
+        payload = await wb_browser.fetch_json(url)
+    except WBBrowserError as exc:
+        raise WBApiError(str(exc)) from exc
 
-    if resp.status_code != 200:
-        raise WBApiError(f"WB API status {resp.status_code}")
-
-    try:
-        payload = resp.json()
-    except ValueError as exc:
-        raise WBApiError("WB API returned non-JSON response") from exc
+    if not isinstance(payload, dict):
+        raise WBApiError("WB API returned unexpected payload shape")
 
     products = (payload.get("data") or {}).get("products") or []
     return [_extract_product(p) for p in products]
-
-
-async def fetch_products(articles: Iterable[str]) -> list[dict[str, Any]]:
-    """Асинхронная обёртка над синхронным requests.get."""
-    return await asyncio.to_thread(_fetch_sync, list(articles))
 
 
 async def fetch_product(article: str) -> Optional[dict[str, Any]]:

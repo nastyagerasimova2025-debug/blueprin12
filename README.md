@@ -72,9 +72,17 @@ wildshpion_bot/
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
+python -m playwright install chromium       # один раз — для обхода antibot WB
 cp .env.example .env  # подставь свой BOT_TOKEN от @BotFather
 python bot.py
 ```
+
+> **Важно про IP:** WB фильтрует запросы antibot challenge'ом и блокирует
+> зарубежные датацентровые IP. Запускай бота с **российского IP** —
+> домашний интернет, мобильный 4G/LTE, или VPS у Selectel/Timeweb/RuVDS/
+> Yandex Cloud. Внутри бот использует headless Chromium (Playwright):
+> один раз решает antibot challenge на `wildberries.ru` и далее
+> переиспользует session-cookies для всех API-запросов.
 
 ## База данных
 

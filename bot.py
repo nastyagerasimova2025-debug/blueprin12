@@ -12,6 +12,7 @@ from aiogram.enums import ParseMode
 from config import config
 from database.db import db
 from handlers import build_main_router
+from parsers import wb_browser
 from scheduler.stock_grabber import start_scheduler
 
 logging.basicConfig(
@@ -31,6 +32,16 @@ async def main() -> None:
     await db.connect()
     logger.info("Database ready: %s", config.db_full_path)
 
+    try:
+        await wb_browser.start()
+        logger.info("WB headless browser session ready")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "WB headless browser failed to start: %s. /analyze будет отдавать "
+            "ошибку, пока WB недоступен. Проверь, что бот запущен с российского IP.",
+            exc,
+        )
+
     bot = Bot(
         token=config.bot_token,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
@@ -46,6 +57,7 @@ async def main() -> None:
         await dp.start_polling(bot)
     finally:
         scheduler.shutdown(wait=False)
+        await wb_browser.close()
         await db.close()
         await bot.session.close()
 
